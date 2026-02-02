@@ -1,0 +1,287 @@
+<!DOCTYPE html><html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>نظام إدارة الفلوس — مع الآلة الحاسبة</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; background:#0b0b0d; color:#eee; padding:16px }
+    h1 { color:#4ade80; margin:0 0 12px }
+    .box { border:1px solid #222; padding:12px; margin-bottom:12px; border-radius:8px; background:#0f1113 }
+    button { padding:8px 12px; cursor:pointer; margin:4px 6px 4px 0; border-radius:6px; border:0 }
+    input, select, textarea { padding:8px; margin:6px 0; width:100%; box-sizing:border-box; border-radius:6px; border:1px solid #333; background:#0b0b0d; color:#eee }
+    .row { display:flex; gap:8px; align-items:center }
+    .small { width:120px }
+    ul { list-style:none; padding:0; margin:0 }
+    li { border-bottom:1px solid #1a1a1a; padding:8px 4px; display:flex; justify-content:space-between; gap:8px }
+    .muted { color:#9aa0a6 }
+    .danger { background:#7f1d1d }
+    .primary { background:#115e59 }
+    .ghost { background:transparent; border:1px solid #333 }
+    .locked { opacity:0.4; pointer-events:none }
+    .flex { display:flex; gap:8px }
+    @media (max-width:600px){ .row{flex-direction:column} .small{width:100%} }
+  </style>
+</head>
+<body>
+  <h1>📊 نظام إدارة الفلوس — مع الآلة الحاسبة</h1>  <div class="box">
+    <button onclick="toggleLock()" id="lockBtn">🔒 قفل/فتح المحفظة</button>
+    <span id="lockStatus" class="muted"></span>
+  </div>  <div class="box" id="calculatorBox">
+    <h3>🧮 الآلة الحاسبة</h3>
+    <p class="muted">اكتب تعبير رياضي (مثال: <code>100 + 50 - 20 * (2)</code>) ثم اضغط =</p>
+    <div class="row">
+      <input id="expr" placeholder="اكتب العملية هنا..." />
+      <button onclick="calcEvaluate()" class="primary">= حساب</button>
+    </div>
+    <p>النتيجة: <strong id="calcResult">-</strong></p>
+    <div class="row">
+      <select id="addTarget"></select>
+      <select id="addStatus" class="small">
+        <option value="pending">مؤجَّل</option>
+        <option value="paid">مدفوع</option>
+      </select>
+      <button onclick="addCalcToAccount()" class="primary">➕ أضف النتيجة للحساب</button>
+    </div>
+  </div>  <div class="box" id="manualAddBox">
+    <h3>➕ إضافة مبلغ يدوي</h3>
+    <div class="row">
+      <input id="manualAmount" placeholder="المبلغ بالجنيه" />
+      <select id="manualTarget"></select>
+    </div>
+    <div class="row">
+      <select id="manualStatus"><option value="pending">مؤجَّل</option><option value="paid">مدفوع</option></select>
+      <button onclick="addManual()" class="primary">إضافة</button>
+    </div>
+  </div>  <div class="box">
+    <h3>📂 الأرصدة</h3>
+    <p>💰 التحويش: <strong id="saving">0</strong> جنيه</p>
+    <p>🕌 الزكاة: <strong id="zakat">0</strong> جنيه</p>
+    <div id="debtsView"></div>
+  </div>  <div class="box">
+    <h3>🛠️ إدارة فروع الديون</h3>
+    <div class="row">
+      <input id="newDebtName" placeholder="اسم الفرع الجديد" />
+      <button onclick="addDebtBranchUI()">إضافة فرع</button>
+    </div>
+    <ul id="debtBranches"></ul>
+  </div>  <div class="box">
+    <h3>🔁 تحويل من فرع ديون → زكاة</h3>
+    <div class="row">
+      <select id="debtToZakat"></select>
+      <input id="transferAmount" placeholder="المبلغ" class="small" />
+      <button onclick="transferToZakat()">نقل</button>
+    </div>
+  </div>  <div class="box">
+    <h3>💾 نسخة احتياطية</h3>
+    <div class="row">
+      <button onclick="exportData()">تصدير ملف احتياطي</button>
+      <input type="file" onchange="importData(event)" />
+    </div>
+  </div>  <div class="box">
+    <h3>📜 سجل العمليات</h3>
+    <ul id="log"></ul>
+  </div>  <script>
+    // بيانات محفوظة بشكل منظم
+    const data = JSON.parse(localStorage.getItem('moneySystem')) || {
+      locked:false,
+      saving:0,
+      zakat:0,
+      debts:{ 'ديون الزكاة':0 },
+      log:[] // كل مدخل: {id, date, type:'add'|'transfer', amount, target, status, expr?}
+    };
+
+    function save(){ localStorage.setItem('moneySystem', JSON.stringify(data)); }
+
+    // توليد id بسيط
+    function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+
+    function render(){
+      document.getElementById('saving').textContent = data.saving.toFixed(2);
+      document.getElementById('zakat').textContent = data.zakat.toFixed(2);
+      document.getElementById('lockStatus').textContent = data.locked ? 'المحفظة مقفولة' : 'المحفظة مفتوحة';
+      document.getElementById('calculatorBox').className = data.locked ? 'box locked' : 'box';
+      document.getElementById('manualAddBox').className = data.locked ? 'box locked' : 'box';
+
+      // ديون
+      const debtsView = document.getElementById('debtsView'); debtsView.innerHTML='<h4>💳 الديون</h4>';
+      for(let d in data.debts) debtsView.innerHTML += `<p>${d}: ${data.debts[d].toFixed(2)}</p>`;
+
+      // قوائم الحسابات للاختيار
+      const targets = document.getElementById('addTarget');
+      const manualTargets = document.getElementById('manualTarget');
+      const debtToZakat = document.getElementById('debtToZakat');
+      targets.innerHTML=''; manualTargets.innerHTML=''; debtToZakat.innerHTML='';
+      // تحويش وزكاة
+      const baseOptions = [{k:'saving',t:'تحويش'},{k:'zakat',t:'زكاة'}];
+      baseOptions.forEach(o=>{ targets.innerHTML += `<option value="${o.k}">${o.t}</option>`; manualTargets.innerHTML += `<option value="${o.k}">${o.t}</option>`; });
+      // فروع الديون
+      for(let d in data.debts){
+        targets.innerHTML += `<option value="debt:${d}">${d}</option>`;
+        manualTargets.innerHTML += `<option value="debt:${d}">${d}</option>`;
+        debtToZakat.innerHTML += `<option value="${d}">${d}</option>`;
+      }
+
+      // فروع الديون في الواجهة
+      const branches = document.getElementById('debtBranches'); branches.innerHTML='';
+      for(let d in data.debts){
+        branches.innerHTML += `<li>${d} (${data.debts[d].toFixed(2)}) <span class="flex"><button onclick="removeDebtBranch('${d}')" class="danger">حذف</button></span></li>`;
+      }
+
+      // السجل
+      const log = document.getElementById('log'); log.innerHTML='';
+      data.log.forEach((entry,i)=>{
+        const txt = entry.type==='add' ? `${entry.date} | إضافة ${entry.amount.toFixed(2)} → ${entry.target} | ${entry.status}` : `${entry.date} | تحويل ${entry.amount.toFixed(2)} من ${entry.from} → زكاة`;
+        log.innerHTML += `<li><div><strong>${txt}</strong><div class="muted">${entry.expr?('عمليه: '+entry.expr):''}</div></div><div class="flex"><button onclick="undoEntry('${entry.id}')" class="ghost">تراجع/حذف</button></div></li>`;
+      });
+
+      save();
+    }
+
+    // تحقق من التعبير لتفادي هجمات JS
+    function isSafeExpr(s){
+      // مسموح: أرقام، فراغ، . + - * / ( )
+      return /^[0-9\.\+\-\*\/\s]+$/.test(s);
+    }
+
+    function calcEvaluate(){
+      const expr = document.getElementById('expr').value.trim();
+      if(!expr) return alert('اكتب العملية أول');
+      if(!isSafeExpr(expr)) return alert('تعبير غير مسموح');
+      try{
+        // حساب آمن نسبيًا عبر Function بعد التحقق
+        const value = Function('return ('+expr+')')();
+        if(typeof value !== 'number' || !isFinite(value)) throw 'invalid';
+        document.getElementById('calcResult').textContent = value.toFixed(2);
+        // نخزن النتيجة مؤقتًا
+        document._lastCalc = {value: Number(value.toFixed(2)), expr};
+      }catch(e){ alert('خطأ في الحساب'); }
+    }
+
+    function addCalcToAccount(){
+      if(data.locked) return alert('المحفظة مقفولة');
+      const calc = document._lastCalc;
+      if(!calc) return alert('اعمل حساب الأول');
+      const target = document.getElementById('addTarget').value;
+      const status = document.getElementById('addStatus').value;
+      applyAdd(calc.value, target, status, calc.expr);
+      document._lastCalc = null; document.getElementById('calcResult').textContent='-'; document.getElementById('expr').value='';
+      render();
+    }
+
+    function addManual(){
+      if(data.locked) return alert('المحفظة مقفولة');
+      const v = Number(document.getElementById('manualAmount').value);
+      if(!v||v<=0) return alert('مبلغ غير صحيح');
+      const target = document.getElementById('manualTarget').value;
+      const status = document.getElementById('manualStatus').value;
+      applyAdd(v, target, status, null);
+      document.getElementById('manualAmount').value=''; render();
+    }
+
+    function applyAdd(amount, target, status, expr){
+      const date = new Date().toLocaleString('ar-EG');
+      const id = uid();
+      if(target==='saving'){
+        const zak = +(amount * 0.2);
+        data.zakat += zak;
+        data.saving += (amount - zak);
+      }else if(target==='zakat'){
+        data.zakat += amount;
+      }else if(target.startsWith('debt:')){
+        const name = target.split(':')[1];
+        data.debts[name] = (data.debts[name] || 0) + amount;
+      }
+      data.log.unshift({id, date, type:'add', amount: +amount, target: target.startsWith('debt:') ? target.split(':')[1] : (target==='saving'?'تحويش':'زكاة'), status, expr});
+    }
+
+    // تراجع/حذف مدخل: يرجع التاثير المالي عكسيا
+    function undoEntry(id){
+      if(data.locked) return alert('المحفظة مقفولة');
+      const idx = data.log.findIndex(e=>e.id===id);
+      if(idx===-1) return;
+      if(!confirm('هل أنت متأكد من التراجع عن هذه العملية؟ هذا سيعيد المبلغ كما لو لم تُضف.')) return;
+      const entry = data.log[idx];
+      if(entry.type==='add'){
+        const amt = entry.amount;
+        // عكس التأثير حسب الـ target
+        if(entry.target==='تحويش'){
+          // لو كانت من التحويش، يجب حساب كم ذهب زكاة عند الإضافة
+          // هنا نفترض أن الزكاة المضافة كانت 20% من المبلغ الأصلي
+          const zak = +(amt * 0.2 / 0.8); // لأن amt هو المضاف للتحويش بعد خصم الزكاة
+          // تصحيح بسيط: إذا الحساب غير منطقي نتجاهل
+          if(!isNaN(zak) && isFinite(zak)){
+            data.saving = Math.max(0, +(data.saving - amt));
+            data.zakat = Math.max(0, +(data.zakat - zak));
+          }else{
+            data.saving = Math.max(0, +(data.saving - amt));
+          }
+        }else if(entry.target==='زكاة'){
+          data.zakat = Math.max(0, +(data.zakat - amt));
+        }else{
+          // ديون
+          data.debts[entry.target] = Math.max(0, +(data.debts[entry.target] - amt));
+        }
+      }else if(entry.type==='transfer'){
+        // إذا كان تحويل من دين → زكاة نرجع
+        data.debts[entry.from] = (data.debts[entry.from] || 0) + entry.amount;
+        data.zakat = Math.max(0, +(data.zakat - entry.amount));
+      }
+      // نحذف السجل
+      data.log.splice(idx,1);
+      render();
+    }
+
+    function toggleLock(){ data.locked = !data.locked; render(); }
+
+    function addDebtBranchUI(){
+      const name = document.getElementById('newDebtName').value.trim();
+      if(!name) return alert('اكتب اسم الفرع');
+      if(data.debts[name] !== undefined) return alert('الفرع موجود بالفعل');
+      data.debts[name] = 0;
+      document.getElementById('newDebtName').value=''; render();
+    }
+
+    function removeDebtBranch(name){
+      if(!confirm('هل تريد حذف هذا الفرع نهائيًا؟ سيُحذف رصيده وسجله لن يتغير.')) return;
+      delete data.debts[name];
+      // ملاحظة: السجل يحتفظ بالإدخالات القديمة مع اسم الفرع السابق
+      render();
+    }
+
+    function transferToZakat(){
+      if(data.locked) return alert('المحفظة مقفولة');
+      const from = document.getElementById('debtToZakat').value;
+      const amount = Number(document.getElementById('transferAmount').value);
+      if(!from) return alert('اختر فرع');
+      if(!amount||amount<=0) return alert('مبلغ غير صحيح');
+      if((data.debts[from]||0) < amount) return alert('الرصيد في الفرع أقل من المبلغ');
+      data.debts[from] = +(data.debts[from] - amount);
+      data.zakat = +(data.zakat + amount);
+      const id = uid();
+      const date = new Date().toLocaleString('ar-EG');
+      data.log.unshift({id, date, type:'transfer', amount, from});
+      document.getElementById('transferAmount').value=''; render();
+    }
+
+    function exportData(){
+      const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'money-backup.json'; a.click();
+    }
+
+    function importData(e){
+      const file = e.target.files[0]; if(!file) return;
+      const reader = new FileReader();
+      reader.onload = ()=>{
+        if(confirm('سيتم استبدال البيانات الحالية بالملف المستورد. موافق؟')){
+          try{ const imported = JSON.parse(reader.result);
+            localStorage.setItem('moneySystem', JSON.stringify(imported));
+            location.reload();
+          }catch(err){ alert('ملف غير صالح'); }
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    render();
+  </script></body>
+      </html>
